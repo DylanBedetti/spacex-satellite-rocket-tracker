@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SpaceX orbit tracker</title>
+<meta name="claude:search" content="Interactive 3D globe that tracks every SpaceX object in orbit: 11,000 Starlink satellites, Falcon upper stages, Crew Dragon, the space station and the Tesla Roadster, plus launch pads and countdowns with links to webcasts. Tap anything for details, ride along with it, see passes over your town, or point a phone at the sky to identify what is overhead. Dark, full-screen satellite tracker and sky map, like a planetarium or flight radar for rockets.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#04070c">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body data-view="globe">
+<div id="stage">
+  <video id="cam" playsinline muted hidden></video>
+  <canvas id="gl" tabindex="0" role="application" aria-label="Globe of SpaceX satellites. Drag to turn, pinch or scroll to zoom, tap a satellite for details."></canvas>
+  <canvas id="hud" aria-hidden="true"></canvas>
+</div>
+
+<header id="top">
+  <div class="name"><h1>SpaceX orbit tracker</h1><p id="count">Real satellites, where they are right now</p></div>
+  <div class="tools">
+    <button id="b-search" class="ic" data-act="open:search" aria-label="Search"></button>
+    <button id="b-layers" class="ic" data-act="open:layers" aria-label="Colours and layers"></button>
+    <button id="b-about" class="ic" data-act="open:about" aria-label="About and sharing"></button>
+  </div>
+</header>
+
+<div id="dock">
+  <div id="timebox" hidden>
+    <div class="row between"><strong id="t-date"></strong><button class="btn small" id="t-live" data-act="live">Back to now</button></div>
+    <input type="range" id="t-slide" min="-720" max="720" step="1" value="0" aria-label="Move time, up to 12 hours either way">
+    <div class="ends"><span>12 h ago</span><span>Now</span><span>In 12 h</span></div>
+    <div class="seg" id="t-rate" role="group" aria-label="Speed of time"></div>
+  </div>
+  <div class="row">
+    <button id="time" class="pill" data-act="time" aria-expanded="false"><i class="dot"></i><span id="t-now">Live</span></button>
+    <button id="home" class="pill ic" data-act="home" aria-label="Whole Earth"></button>
+    <button id="unride" class="pill" data-act="unride" hidden>Stop riding</button>
+  </div>
+  <button id="next" data-act="open:launches"><span class="n-what"><b id="n-title">Next launch</b><span id="n-sub"></span></span><span id="n-count" class="num"></span></button>
+</div>
+
+<div id="skyui" hidden>
+  <p id="aim"></p>
+  <div id="skycard"></div>
+  <div class="chips" id="skychips"></div>
+</div>
+
+<nav id="tabs" aria-label="Views">
+  <button data-act="view:globe"><i data-i="globe"></i>Globe</button>
+  <button data-act="view:sky"><i data-i="sky"></i>Sky</button>
+  <button data-act="view:passes"><i data-i="pass"></i>Passes</button>
+  <button data-act="view:launches"><i data-i="rocket"></i>Launches</button>
+</nav>
+
+<section id="panel" aria-live="off" hidden>
+  <div class="grab" id="grab"><i></i></div>
+  <button class="ic close" data-act="close" aria-label="Close"></button>
+  <div id="body"></div>
+</section>
+
+<div id="toast" role="status" hidden></div>
+
+<div id="boot">
+  <div><p class="big">Finding 11,000 satellites</p><p id="b-text">Loading today’s orbits</p><div class="bar"><i id="b-bar"></i></div></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>if(!window.THREE)document.getElementById("b-text").textContent="The 3D library didn’t load. Check your connection and reload the page."</script>
+<script src="js/astro.js"></script>
+<script src="js/world.js"></script>
+<script src="js/sky.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
