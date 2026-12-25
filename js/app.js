@@ -128,10 +128,10 @@
   });
   function up(e) {
     if (!P.delete(e.pointerId)) return; if (P.size) { pinch = null; return; } W.drag = false; if (performance.now() - vel[2] > 110) { W.cam.vlat = W.cam.vlon = 0; W.sky.vaz = W.sky.vel = 0; }
-    if (e.type === 'pointerup' && moved < 8 && start && T.sats) { const now = performance.now(); if (now - start[2] < 600) { if (now - lastTap < 320 && W.mode === 'globe') { W.cam.td = Math.max(1.12, 1 + (W.cam.td - 1) * 0.5); lastTap = 0; } else { lastTap = now; tap(e.clientX, e.clientY, e.pointerType === 'touch' ? 26 : 15); } } } start = null;
+    if (e.type === 'pointerup' && moved < 8 && start && T.sats) { const now = performance.now(); if (now - start[2] < 600) { if (now - lastTap < 320 && W.mode === 'globe') { W.cam.td = Math.max(W.closest, 1 + (W.cam.td - 1) * 0.5); lastTap = 0; } else { lastTap = now; tap(e.clientX, e.clientY, e.pointerType === 'touch' ? 26 : 15); } } } start = null;
   }
   gl.addEventListener('pointerup', up); gl.addEventListener('pointercancel', up);
-  function zoom(f) { if (W.mode === 'sky') { if (K.camera) K.zoom = Math.max(1, Math.min(6, K.zoom / f)); else W.sky.fov = Math.max(16, Math.min(88, W.sky.fov * f)); } else if (W.mode === 'ride') W.ride.td = Math.max(0.03, Math.min(1.2, W.ride.td * f)); else W.cam.td = Math.max(1.12, Math.min(30, 1 + (W.cam.td - 1) * f)); }
+  function zoom(f) { if (W.mode === 'sky') { if (K.camera) K.zoom = Math.max(1, Math.min(6, K.zoom / f)); else W.sky.fov = Math.max(16, Math.min(88, W.sky.fov * f)); } else if (W.mode === 'ride') W.ride.td = Math.max(0.03, Math.min(1.2, W.ride.td * f)); else W.cam.td = Math.max(W.closest, Math.min(30, 1 + (W.cam.td - 1) * f)); }
   gl.addEventListener('wheel', e => { e.preventDefault(); W.cam.drift = false; zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.0042)); }, { passive: false });
   function tap(x, y, r) {
     if (picking) { const g = W.groundAt(x, y); if (g) { picking = false; setPlace(placeAt(+g.lat.toFixed(2), +g.lon.toFixed(2))); placed(); } return; }
@@ -170,6 +170,7 @@
     const [st, cl, cn, bo, dg] = await Promise.all(['stars', 'constellations', 'constellation-names', 'borders', 'declination'].map(n => json(`data/${n}.json`).catch(() => null)));
     if (st && cl) { T.stars = st; T.conNames = cn; W.setStars(st, cl); } if (bo) W.setBorders(bo); if (dg) K.setGrid(dg);
     if (W.maxTex >= 4096) { await W.texture('day', 'img/earth-day-4k.jpg').catch(() => { }); await W.texture('aux', 'img/earth-aux-4k.jpg').catch(() => { }); }
+    json('data/tiles.json').then(W.initTiles).catch(() => { }); // without it, the whole-Earth map still shows
   }
   const fail = e => { console.error(e); const t = $('b-text'); if (t) t.textContent = 'The orbit data didn’t load. Check your connection and reload the page.'; };
   const hot = window.claude && claude.hot; if (hot && hot.snapshot) hot.snapshot(() => ({ view: T.view, sel: W.sel >= 0 ? T.sats.id[W.sel] : null }));

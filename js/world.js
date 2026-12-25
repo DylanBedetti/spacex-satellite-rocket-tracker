@@ -9,6 +9,7 @@
   const W = T.world = { calm, ready: false, mode: 'globe', sel: -1, batch: null, eyes: false, video: false };
   let R, S, cam, earth, spin, clouds, atmo, dome, stars, consts, pts, geo, sunSprite, moonSprite, orbitLine, trackLine, foot, you, pads, padGroup, model, light, amb, borders;
   let VW = 1, VH = 1, dpr = 1, tick = { t: 0, buf: null };
+  W.closest = 1.19; // about 1,200 km up: any nearer and the 2 km map pixels start to show
   const G = W.cam = { lat: 18, lon: -60, d: 6, td: 6, vlat: 0, vlon: 0, tilt: 0, fly: null, drift: !calm };
   const ride = W.ride = { yaw: 0.35, pitch: 0.2, d: 0.055, td: 0.055 };
   const sky = W.sky = { az: 180, el: 35, vaz: 0, vel: 0, fov: 62, q: null, up: null, fwd: null };
@@ -17,23 +18,34 @@
 
   // ---------------------------------------------------------------- shaders
   const GLSL_SIMPLE = 'varying vec2 vUv;varying vec3 vN,vW;void main(){vUv=uv;vN=normalize(mat3(modelMatrix)*normal);vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}';
-  const EARTH_FS = `uniform sampler2D day,aux;uniform vec3 sun;uniform float cloudOn,cloudU,glow;varying vec2 vUv;varying vec3 vN,vW;
+  // With TILE defined this draws one close-up tile: the sharp image where it has loaded, the whole-Earth one until then.
+  const EARTH_FS = `uniform sampler2D day,aux;uniform vec3 sun;uniform float cloudOn;varying vec2 vUv;varying vec3 vN,vW;
+  #ifdef TILE
+  uniform sampler2D tDay,tNight;uniform vec4 box;uniform vec2 edge,on;
+  vec2 inTile(float e){vec2 t=(vUv-box.xy)/box.zw;t.y=1.-t.y;return mix(vec2(e),vec2(1.-e),t);}
+  #endif
+  vec3 grade(vec3 c,float m){float k=dot(c,vec3(.25,.45,.30));vec3 w=(c*.62+k*.38)*vec3(.50,.78,.92)/(1.+.55*k)+vec3(0.,.010,.024);return mix(c,w,m);}
   void main(){
-    vec3 n=normalize(vN),v=normalize(cameraPosition-vW);float s=dot(n,sun),d=smoothstep(-.1,.22,s);
-    vec3 c=texture2D(day,vUv).rgb,x=texture2D(aux,vUv).rgb;float cl=texture2D(aux,vUv+vec2(cloudU,0.)).g*cloudOn;
-    float water=smoothstep(.35,.65,x.b);
-    c=mix(c,c*vec3(.60,.80,.94)+vec3(.0,.010,.024),water);
+    vec3 n=normalize(vN),v=cameraPosition-vW;float z=length(v),s=dot(n,sun),d=smoothstep(-.1,.22,s);v/=z;
+    vec3 x=texture2D(aux,vUv).rgb,c=grade(texture2D(day,vUv).rgb,x.b);
+    x.r=max(x.r-.06,0.)*1.06; // compression noise
+    #ifdef TILE
+    if(on.x>0.)c=mix(c,texture2D(tDay,inTile(edge.x)).rgb,on.x);
+    if(on.y>0.)x.r=mix(x.r,texture2D(tNight,inTile(edge.y)).r,on.y);
+    #endif
+    float near=1.-smoothstep(.12,.95,z),cl=x.g*cloudOn*(1.-near); // clouds thin out as you come down through them
     c=pow(c,vec3(.86))*1.12;
     float lum=max(s,0.);
     vec3 lit=c*(.10+1.12*pow(lum,.62));
-    lit+=water*(1.-cl)*pow(max(dot(reflect(-sun,n),v),0.),38.)*vec3(1.,.9,.72)*.55*d;
+    lit+=x.b*(1.-cl)*pow(max(dot(reflect(-sun,n),v),0.),38.)*vec3(1.,.9,.72)*.4*d;
     lit=mix(lit,vec3(.93,.95,.98)*(.08+.98*pow(lum,.6)),cl*.86);
-    vec3 dark=c*vec3(.030,.040,.070)+vec3(.004,.007,.014)+cl*vec3(.016,.021,.032);
-    float city=pow(x.r,1.25);dark+=city*vec3(1.55,1.02,.52)*glow*(1.-.72*cl);
+    vec3 dark=c*mix(vec3(.030,.040,.070),vec3(.075,.095,.150),near)+vec3(.004,.007,.014)+cl*vec3(.016,.021,.032);
+    float g=pow(-log(1.-min(x.r,.985))*.60,1.3)*(1.-.72*cl)*mix(1.45,1.1,near);
+    dark+=mix(vec3(1.,.60,.25),vec3(1.,.90,.72),smoothstep(.3,.92,x.r))*(1.-exp(-g*1.7));
     vec3 o=mix(dark,lit,d);
     o+=(c*.9+cl*.5+.012)*vec3(1.,.42,.16)*exp(-pow((s-.02)*8.,2.))*.42;
     float f=1.-max(dot(n,v),0.);
-    o+=mix(vec3(.02,.05,.12),vec3(.24,.50,.95),smoothstep(-.2,.35,s))*pow(f,2.6)*.85;
+    o+=mix(vec3(.02,.05,.12),vec3(.24,.50,.95),smoothstep(-.2,.35,s))*pow(f,2.6)*mix(.85,.6,near);
     gl_FragColor=vec4(o,1.);}`;
   const ATMO_FS = `uniform vec3 sun;varying vec3 vW;void main(){
     vec3 r=normalize(vW-cameraPosition);float t=-dot(cameraPosition,r);if(t<0.)discard;
@@ -83,10 +95,10 @@
     R.setClearColor(0, 0); W.maxTex = R.capabilities.maxTextureSize;
     S = new THREE.Scene(); cam = W.camera = new THREE.PerspectiveCamera(42, 1, 0.01, 220);
     const blank = c => { const t = new THREE.DataTexture(new Uint8Array(c), 1, 1); t.needsUpdate = true; return t; };
-    spin = new THREE.Group(); S.add(spin);
-    earth = new THREE.Mesh(new THREE.SphereGeometry(1, 160, 96), new THREE.ShaderMaterial({ vertexShader: GLSL_SIMPLE, fragmentShader: EARTH_FS,
-      uniforms: { day: { value: blank([12, 28, 52, 255]) }, aux: { value: blank([0, 0, 255, 255]) }, sun: sunU, cloudOn: { value: 1 }, cloudU: { value: 0 }, glow: { value: 1.35 } } }));
-    earth.scale.y = 1 - 1 / 298.257; spin.add(earth);
+    spin = new THREE.Group(); S.add(spin); W.spin = spin;
+    earth = new THREE.Mesh(new THREE.SphereGeometry(1, 240, 160), new THREE.ShaderMaterial({ vertexShader: GLSL_SIMPLE, fragmentShader: EARTH_FS,
+      uniforms: { day: { value: blank([12, 28, 52, 255]) }, aux: { value: blank([0, 0, 255, 255]) }, sun: sunU, cloudOn: { value: 1 } } }));
+    earth.scale.y = FLAT; spin.add(earth);
     atmo = new THREE.Mesh(new THREE.SphereGeometry(1.2, 64, 48), new THREE.ShaderMaterial({ vertexShader: GLSL_SIMPLE, fragmentShader: ATMO_FS, uniforms: { sun: sunU },
       side: THREE.BackSide, blending: THREE.AdditiveBlending, premultipliedAlpha: true, transparent: true, depthWrite: false })); S.add(atmo); atmo.renderOrder = 2;
     dome = new THREE.Mesh(new THREE.SphereGeometry(90, 48, 32), new THREE.ShaderMaterial({ vertexShader: GLSL_SIMPLE, fragmentShader: DOME_FS, side: THREE.BackSide, depthTest: false, depthWrite: false,
@@ -118,7 +130,8 @@
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(k), depthWrite: false, transparent: true })); s.scale.setScalar(1.1); return s;
   }
   const ring = (a, b, c, o) => new THREE.Mesh(new THREE.RingGeometry(a, b, 40), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, side: THREE.DoubleSide, depthWrite: false }));
-  const ecef = (lat, lon, r = 1) => new THREE.Vector3(cos(lat * D) * cos(lon * D) * r, sin(lat * D) * r, -cos(lat * D) * sin(lon * D) * r);
+  const FLAT = 1 - 1 / 298.257; // the globe is squashed at the poles, and everything drawn on it has to follow
+  const ecef = (lat, lon, r = 1) => new THREE.Vector3(cos(lat * D) * cos(lon * D) * r, sin(lat * D) * r * FLAT, -cos(lat * D) * sin(lon * D) * r);
   const plant = (o, lat, lon, r = 1.002) => { o.position.copy(ecef(lat, lon, r)); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), o.position.clone().normalize()); };
 
   W.texture = async function (name, url) { // through fetch, so the image is never cross-origin tainted
@@ -127,8 +140,9 @@
     const t = new THREE.Texture(im); t.anisotropy = min(8, R.capabilities.getMaxAnisotropy()); t.wrapS = THREE.RepeatWrapping; t.needsUpdate = true;
     const old = earth.material.uniforms[name].value; earth.material.uniforms[name].value = t; old.dispose(); setTimeout(() => URL.revokeObjectURL(u), 5e3);
   };
-  W.setBorders = function (arcs) {
-    const p = []; for (const a of arcs) for (let i = 0; i + 3 < a.length; i += 2) for (const k of [i, i + 2]) { const v = ecef(a[k + 1], a[k], 1.0012); p.push(v.x, v.y, v.z); }
+  W.initTiles = m => T.tiles.init({ manifest: m, parent: spin, renderer: R, base: earth.material.uniforms, vertexShader: GLSL_SIMPLE, fragmentShader: EARTH_FS });
+  W.setBorders = function (arcs) { // each arc: a first point, then steps, in 1/200 degree
+    const p = []; for (const a of arcs) { let x = a[0], y = a[1], u = ecef(y / 200, x / 200, 1.0004); for (let i = 2; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; const v = ecef(y / 200, x / 200, 1.0004); p.push(u.x, u.y, u.z, v.x, v.y, v.z); u = v; } }
     borders = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)), new THREE.LineBasicMaterial({ color: 0xbfd6ea, transparent: true, opacity: 0.2, depthWrite: false }));
     borders.visible = T.opt.borders; spin.add(borders);
   };
@@ -283,7 +297,7 @@
     if (pts) { const u = pts.material.uniforms; u.dt.value = clamp((t - tick.t) / 1e3, -240, 240); u.px.value = dpr; u.skyMode.value = inSky ? 1 : 0; u.eyes.value = W.eyes ? 1 : 0; u.rise.value = calm ? 1 : ease(clamp((real - W.riseAt) / 2600, 0, 1)); if (W.here) { u.obs.value.copy(W.here.p); u.up.value.copy(W.here.u); u.dark.value = A.dot(s, W.here.o.u) < sin(-6 * D) ? 1 : 0; } pts.visible = !!tick.buf; }
     earth.visible = !inSky; atmo.visible = !inSky; spin.visible = !inSky; dome.visible = inSky && !W.video; dome.position.copy(cam.position);
     if (W.here) { const u = dome.material.uniforms; u.up.value.copy(W.here.u); u.n.value.copy(W.here.n); u.e.value.copy(W.here.e); }
-    earth.material.uniforms.cloudU.value = 0; earth.material.uniforms.cloudOn.value = T.opt.clouds ? 1 : 0; if (borders) borders.visible = T.opt.borders;
+    earth.material.uniforms.cloudOn.value = T.opt.clouds ? 1 : 0; if (borders) borders.visible = T.opt.borders;
     if (stars) { const u = stars.material.uniforms; stars.position.copy(cam.position); consts.position.copy(cam.position); u.px.value = dpr * (inSky ? 1.15 : 0.85); u.clip.value = inSky ? 1 : 0; let o = 1; if (inSky) { u.up.value.copy(W.here.u); const sa = A.dot(s, W.here.o.u); o = W.video ? 0.35 : mix(1, 0.12, smooth(-0.14, 0.02, sa)); } u.o.value = o; consts.visible = inSky && T.opt.constellations; }
     const m = A.moon(t), md = w3(A.norm(m), 85), sd = w3(s, 85); sunSprite.position.copy(cam.position).add(sd); if (W.here && inSky) { const q = [m[0] - W.here.o.p[0], m[1] - W.here.o.p[1], m[2] - W.here.o.p[2]]; md.copy(w3(A.norm(q), 85)); } moonSprite.position.copy(cam.position).add(md);
     sunSprite.scale.setScalar(inSky ? 22 : 26); sunSprite.visible = !inSky || A.dot(s, W.here.o.u) > -0.02; moonSprite.visible = !inSky || md.dot(W.here.u) > 0; W.moonDir = md.clone().normalize();
@@ -297,6 +311,7 @@
         if (W.path) { orbitLine.visible = !inSky; orbitLine.material.uniforms.head.value = (0.5 + (t - W.path.t) / W.path.period) % 1; orbitLine.material.uniforms.o.value = W.mode === 'ride' ? 0.45 : 1; if (abs(t - W.path.t) > W.path.period * 0.45) { W.path.t = t; W.refreshPath(); } }
       }
     }
+    if (!inSky && T.tiles) T.tiles.update(cam, sunU.value, spin.rotation.y, VW, VH, real);
     R.render(S, cam);
     if (dt > 0.034) slow++; else if (dt < 0.022) fast++; if (slow + fast > 150) { if (slow > fast * 1.5 && dpr > 1.25) W.quality(dpr > 1.6 ? 1.5 : 1.25); slow = fast = 0; }
   };
