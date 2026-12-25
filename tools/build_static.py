@@ -68,17 +68,17 @@ def cut(im,x,y,n): # wraps round at 180 degrees and repeats the edge row at the 
     if Y<0: a[:B]=a[B]
     if Y+n+2*B>h: a[-B:]=a[-B-1]
     return a
-def webp(a,q): f=io.BytesIO(); Image.fromarray(a).convert('RGB').save(f,'WEBP',quality=q,method=5); return f.getvalue()
-def pack(xy): # 2x2 tiles, day and night, in one file: header length (uint32 LE), JSON header {name: [offset, size]}, then the images
-    head={}; body=b''; lit=[]
-    for y in range(xy[1],xy[1]+2):
-        for x in range(xy[0],xy[0]+2):
-            a=cut(day,x,y,W//NX).astype(np.float32)/255; m=cut(mask,x,y,W//NX).astype(np.float32)/255; n=cut(night,x,y,night.width//NX)
-            for k,v in (('d',webp((np.clip(grade(a,m),0,1)*255+.5).astype(np.uint8),80)),('n',webp(n,78) if n.max()>24 else None)):
-                if v: head[f'{k}{x}-{y}']=[len(body),len(v)]; body+=v
-            if n.max()>24: lit.append(x+y*NX)
-    h=json.dumps(head).encode(); open(f'{O}img/tiles/{xy[0]//2}-{xy[1]//2}.bin','wb').write(len(h).to_bytes(4,'little')+h+body); return lit
-with ThreadPoolExecutor(4) as ex: nights=sorted(sum(ex.map(pack,[(x,y) for y in range(0,NY,2) for x in range(0,NX,2)]),[]))
+def sheet(xy): # 2x2 tiles to an image: d<x>-<y>.webp for day and, where there are lights, n<x>-<y>.webp for night
+    d=[[],[]]; n=[[],[]]; lit=[]
+    for j in range(2):
+        for i in range(2):
+            x,y=xy[0]+i,xy[1]+j; a=cut(day,x,y,W//NX).astype(np.float32)/255; m=cut(mask,x,y,W//NX).astype(np.float32)/255
+            d[j].append((np.clip(grade(a,m),0,1)*255+.5).astype(np.uint8)); n[j].append(cut(night,x,y,night.width//NX))
+            if n[j][i].max()>24: lit.append(x+y*NX)
+    for k,q,v in (('d',80,d),('n',78,n)):
+        if k=='d' or lit: Image.fromarray(np.vstack([np.hstack(r) for r in v])).convert('RGB').save(f'{O}img/tiles/{k}{xy[0]//2}-{xy[1]//2}.webp',quality=q,method=5)
+    return lit
+with ThreadPoolExecutor(4) as ex: nights=sorted(sum(ex.map(sheet,[(x,y) for y in range(0,NY,2) for x in range(0,NX,2)]),[]))
 json.dump({'nx':NX,'ny':NY,'border':B,'day':W//NX,'night':night.width//NX,'lit':nights},open(O+'data/tiles.json','w'),separators=(',',':'))
 print('tiles',NX*NY,'day',len(nights),'night')
 

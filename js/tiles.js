@@ -22,15 +22,15 @@
         } });
     }
   }
-  const packs = new Map(), utf = new TextDecoder();
-  function pack(x, y) { // one file holds 2 by 2 tiles; keep it, so coming back to a place needs no download
-    const n = `${x >> 1}-${y >> 1}`; if (!packs.has(n)) packs.set(n, fetch(`img/tiles/${n}.bin`).then(async r => { if (!r.ok) throw new Error(r.status); const b = await r.arrayBuffer(), h = new DataView(b).getUint32(0, true); return { b, at: 4 + h, head: JSON.parse(utf.decode(new Uint8Array(b, 4, h))) }; }).catch(e => { packs.delete(n); throw e; }));
-    return packs.get(n);
-  }
+  // Each image holds 2 by 2 tiles. The download is kept, so coming back to a place needs no network; the decoded image is kept only briefly.
+  const files = new Map(), open = new Map();
+  const keep = (m, n, make) => { if (!m.has(n)) { const p = make(); m.set(n, p); p.catch(() => m.delete(n)); } return m.get(n); };
+  const file = n => keep(files, n, async () => { const r = await fetch(`img/tiles/${n}.webp`); if (!r.ok) throw new Error(r.status); return r.blob(); });
+  const sheet = n => keep(open, n, async () => { const b = await createImageBitmap(await file(n)); setTimeout(() => { open.delete(n); b.close(); }, 5e3); return b; });
   async function load(t, k) { // k: 'day' or 'night'
     t[k] = { state: 'loading', at: 0 }; busy++;
     try {
-      const p = await pack(t.x, t.y), [o, n] = p.head[`${k[0]}${t.x}-${t.y}`], im = await createImageBitmap(new Blob([new Uint8Array(p.b, p.at + o, n)], { type: 'image/webp' })), x = new THREE.Texture(im);
+      const n = M[k] + 2 * M.border, im = await createImageBitmap(await sheet(`${k[0]}${t.x >> 1}-${t.y >> 1}`), (t.x & 1) * n, (t.y & 1) * n, n, n), x = new THREE.Texture(im);
       x.flipY = false; x.anisotropy = min(8, gl.capabilities.getMaxAnisotropy()); if (k === 'night') x.format = THREE.RedFormat; x.unpackAlignment = 1; x.needsUpdate = true; x.onUpdate = () => im.close && im.close();
       if (t[k]) t[k] = { state: 'ready', tex: x, at: 0 };
     } catch (e) { t[k] = { state: 'failed', at: performance.now() }; } busy--;
