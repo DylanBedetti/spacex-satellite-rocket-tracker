@@ -117,8 +117,8 @@
     if (sel >= 0) { const p = W.pos(sel); if (p) { const w = W.toWorld(p), s = W.project(w); if (s.on && !W.hidden(w) && W.mode === 'globe') { corners(s.x, s.y, 13, '#fff'); text(T.name(sel), s.x + 20, s.y + 5, { w: 600, s: 15, force: 1 }); } } }
     if (W.mode !== 'globe') return;
     for (const i of T.special) { if (i === sel || !W.shown(i)) continue; const p = W.pos(i); if (!p) continue; const w = W.toWorld(p), s = W.project(w); if (s.on && s.x > -20 && s.x < X && !W.hidden(w)) text(T.short(i), s.x + 9, s.y + 5, { f: '#8fe0d3', w: 600 }); }
-    if (T.opt.pads) for (const p of W.pads || []) { const w = W.ecefWorld(p.lat, p.lon, 1.003), s = W.project(w); if (s.on && !W.hidden(w) && (p.next || W.cam.d < 2.6)) text(p.next ? `Next launch: ${p.short}` : p.short, s.x + (p.next ? 16 : 10), s.y + (p.next ? -8 : 5), p.next ? { f: '#ffb39b', w: 600 } : {}); }
-    if (T.obs) { const w = W.ecefWorld(T.obs.lat, T.obs.lon, 1.003), s = W.project(w); if (s.on && !W.hidden(w)) text(T.obs.guess ? T.obs.name : 'You', s.x + 12, s.y + 7, { w: 600 }) || text(T.obs.guess ? T.obs.name : 'You', s.x + 12, s.y + 24, { w: 600 }); }
+    if (T.opt.pads) for (const p of W.pads || []) { const w = W.ecefWorld(p.lat, p.lon, W.lift || 1.003), s = W.project(w); if (s.on && !W.hidden(w) && (p.next || W.cam.d < 2.6)) text(p.next ? `Next launch: ${p.short}` : p.short, s.x + (p.next ? 16 : 10), s.y + (p.next ? -8 : 5), p.next ? { f: '#ffb39b', w: 600 } : {}); }
+    if (T.obs) { const w = W.ecefWorld(T.obs.lat, T.obs.lon, W.lift || 1.003), s = W.project(w); if (s.on && !W.hidden(w)) text(T.obs.guess ? T.obs.name : 'You', s.x + 12, s.y + 7, { w: 600 }) || text(T.obs.guess ? T.obs.name : 'You', s.x + 12, s.y + 24, { w: 600 }); }
   };
 
   function drawSky(X, Y, real) {

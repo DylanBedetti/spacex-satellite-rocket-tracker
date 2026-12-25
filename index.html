@@ -37,6 +37,7 @@
     <button id="time" class="pill" data-act="time" aria-expanded="false"><i class="dot"></i><span id="t-now">Live</span></button>
     <button id="home" class="pill ic" data-act="home" aria-label="Whole Earth"></button>
     <button id="unride" class="pill" data-act="unride" hidden>Stop riding</button>
+    <p id="credit" hidden><a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless</a> by EOX, Copernicus data 2024, © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></p>
   </div>
   <button id="next" data-act="open:launches"><span class="n-what"><b id="n-title">Next launch</b><span id="n-sub"></span></span><span id="n-count" class="num"></span></button>
 </div>
@@ -70,6 +71,7 @@
 <script>if(!window.THREE)document.getElementById("b-text").textContent="The 3D library didn’t load. Check your connection and reload the page."</script>
 <script src="js/astro.js"></script>
 <script src="js/tiles.js"></script>
+<script src="js/map.js"></script>
 <script src="js/world.js"></script>
 <script src="js/sky.js"></script>
 <script src="js/ui.js"></script>

@@ -6,10 +6,16 @@
   const clamp = (v, a, b) => max(a, min(b, v)), mix = (a, b, t) => a + (b - a) * t, smooth = (a, b, v) => { v = clamp((v - a) / (b - a), 0, 1); return v * v * (3 - 2 * v); };
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const w3 = (v, s = 1 / RE) => new THREE.Vector3(v[0] * s, v[2] * s, -v[1] * s);
-  const W = T.world = { calm, ready: false, mode: 'globe', sel: -1, batch: null, eyes: false, video: false };
+  const FLAT = 1 - 1 / 298.257, E2 = 1 - FLAT * FLAT; // the Earth is squashed at the poles, and everything drawn on it has to follow
+  const squash = v => { const n = 1 / Math.sqrt(1 - E2 * v.y * v.y); return v.set(v.x * n, v.y * n * (1 - E2), v.z * n); }; // straight-up direction to surface point
+  const squashAll = (g, k = 1) => { const p = g.attributes.position, v = new THREE.Vector3(); for (let i = 0; i < p.count; i++) { squash(v.fromBufferAttribute(p, i).normalize()).multiplyScalar(k); p.setXYZ(i, v.x, v.y, v.z); } return g; };
+  const surface = (la, lo) => squash(new THREE.Vector3(cos(la) * cos(lo), sin(la), -cos(la) * sin(lo))); // radians
+  const ecef = (lat, lon, r = 1) => surface(lat * D, lon * D).multiplyScalar(r);
+  const W = T.world = { squashAll, surface, calm, ready: false, mode: 'globe', sel: -1, batch: null, eyes: false, video: false };
   let R, S, cam, earth, spin, clouds, atmo, dome, stars, consts, pts, geo, sunSprite, moonSprite, orbitLine, trackLine, foot, you, pads, padGroup, model, light, amb, borders;
   let VW = 1, VH = 1, dpr = 1, tick = { t: 0, buf: null };
-  W.closest = 1.19; // about 1,200 km up: any nearer and the 2 km map pixels start to show
+  W.nearest = { own: 1.19, map: 1.0011 }; // closest zoom: 1,200 km up with the built-in 2 km map, 7 km up with the streamed one
+  W.closest = W.nearest.own; const lampU = { value: 0 }; // lamp: how far the ground is lit whatever the hour, so a close-up map is readable at night
   const G = W.cam = { lat: 18, lon: -60, d: 6, td: 6, vlat: 0, vlon: 0, tilt: 0, fly: null, drift: !calm };
   const ride = W.ride = { yaw: 0.35, pitch: 0.2, d: 0.055, td: 0.055 };
   const sky = W.sky = { az: 180, el: 35, vaz: 0, vel: 0, fov: 62, q: null, up: null, fwd: null };
@@ -19,7 +25,7 @@
   // ---------------------------------------------------------------- shaders
   const GLSL_SIMPLE = 'varying vec2 vUv;varying vec3 vN,vW;void main(){vUv=uv;vN=normalize(mat3(modelMatrix)*normal);vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}';
   // With TILE defined this draws one close-up tile: the sharp image where it has loaded, the whole-Earth one until then.
-  const EARTH_FS = `uniform sampler2D day,aux;uniform vec3 sun;uniform float cloudOn;varying vec2 vUv;varying vec3 vN,vW;
+  const EARTH_FS = `uniform sampler2D day,aux;uniform vec3 sun;uniform float cloudOn,lamp;varying vec2 vUv;varying vec3 vN,vW;
   #ifdef TILE
   uniform sampler2D tDay,tNight;uniform vec4 box;uniform vec2 edge,on;
   vec2 inTile(float e){vec2 t=(vUv-box.xy)/box.zw;t.y=1.-t.y;return mix(vec2(e),vec2(1.-e),t);}
@@ -35,7 +41,7 @@
     #endif
     float near=1.-smoothstep(.12,.95,z),cl=x.g*cloudOn*(1.-near); // clouds thin out as you come down through them
     c=pow(c,vec3(.86))*1.12;
-    float lum=max(s,0.);
+    d=max(d,lamp);float lum=mix(max(s,0.),.85,lamp);
     vec3 lit=c*(.10+1.12*pow(lum,.62));
     lit+=x.b*(1.-cl)*pow(max(dot(reflect(-sun,n),v),0.),38.)*vec3(1.,.9,.72)*.4*d;
     lit=mix(lit,vec3(.93,.95,.98)*(.08+.98*pow(lum,.6)),cl*.86);
@@ -95,10 +101,10 @@
     R.setClearColor(0, 0); W.maxTex = R.capabilities.maxTextureSize;
     S = new THREE.Scene(); cam = W.camera = new THREE.PerspectiveCamera(42, 1, 0.01, 220);
     const blank = c => { const t = new THREE.DataTexture(new Uint8Array(c), 1, 1); t.needsUpdate = true; return t; };
-    spin = new THREE.Group(); S.add(spin); W.spin = spin;
-    earth = new THREE.Mesh(new THREE.SphereGeometry(1, 240, 160), new THREE.ShaderMaterial({ vertexShader: GLSL_SIMPLE, fragmentShader: EARTH_FS,
-      uniforms: { day: { value: blank([12, 28, 52, 255]) }, aux: { value: blank([0, 0, 255, 255]) }, sun: sunU, cloudOn: { value: 1 } } }));
-    earth.scale.y = FLAT; spin.add(earth);
+    spin = new THREE.Group(); S.add(spin); W.spin = spin; if (T.web) { W.closest = W.nearest.map; T.map.init({ renderer: R, parent: spin, sun: sunU, lamp: lampU }); }
+    earth = new THREE.Mesh(squashAll(new THREE.SphereGeometry(1, 240, 160)), new THREE.ShaderMaterial({ vertexShader: GLSL_SIMPLE, fragmentShader: EARTH_FS,
+      uniforms: { day: { value: blank([12, 28, 52, 255]) }, aux: { value: blank([0, 0, 255, 255]) }, sun: sunU, cloudOn: { value: 1 }, lamp: lampU } }));
+    spin.add(earth);
     atmo = new THREE.Mesh(new THREE.SphereGeometry(1.2, 64, 48), new THREE.ShaderMaterial({ vertexShader: GLSL_SIMPLE, fragmentShader: ATMO_FS, uniforms: { sun: sunU },
       side: THREE.BackSide, blending: THREE.AdditiveBlending, premultipliedAlpha: true, transparent: true, depthWrite: false })); S.add(atmo); atmo.renderOrder = 2;
     dome = new THREE.Mesh(new THREE.SphereGeometry(90, 48, 32), new THREE.ShaderMaterial({ vertexShader: GLSL_SIMPLE, fragmentShader: DOME_FS, side: THREE.BackSide, depthTest: false, depthWrite: false,
@@ -130,8 +136,6 @@
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(k), depthWrite: false, transparent: true })); s.scale.setScalar(1.1); return s;
   }
   const ring = (a, b, c, o) => new THREE.Mesh(new THREE.RingGeometry(a, b, 40), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, side: THREE.DoubleSide, depthWrite: false }));
-  const FLAT = 1 - 1 / 298.257; // the globe is squashed at the poles, and everything drawn on it has to follow
-  const ecef = (lat, lon, r = 1) => new THREE.Vector3(cos(lat * D) * cos(lon * D) * r, sin(lat * D) * r * FLAT, -cos(lat * D) * sin(lon * D) * r);
   const plant = (o, lat, lon, r = 1.002) => { o.position.copy(ecef(lat, lon, r)); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), o.position.clone().normalize()); };
 
   W.texture = async function (name, url) { // through fetch, so the image is never cross-origin tainted
@@ -168,7 +172,7 @@
     for (const p of list) {
       const o = new THREE.Group(), next = p.next, c = next ? 0xe8582a : 0xc9d6e2, beam = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(c) }, a: { value: next ? 0.95 : 0.5 } },
         vertexShader: 'varying float h;void main(){h=position.z;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform vec3 c;uniform float a;varying float h;void main(){gl_FragColor=vec4(c,a*pow(1.-h,1.6));}' }));
-      beam.scale.z = next ? 0.16 : 0.07; o.add(beam, ring(0.0042, 0.0066, c, 0.95)); if (next) { p.pulse = ring(0.9, 1, c, 0.8); o.add(p.pulse); } plant(o, p.lat, p.lon); padGroup.add(o); p.obj = o;
+      beam.scale.z = next ? 0.16 : 0.07; o.add(beam, ring(0.0042, 0.0066, c, 0.95)); if (next) { p.pulse = ring(0.9, 1, c, 0.8); o.add(p.pulse); } plant(o, p.lat, p.lon); padGroup.add(o); p.obj = o; p.at = ecef(p.lat, p.lon);
     }
   };
   W.setSats = function (n) {
@@ -236,16 +240,16 @@
       span = 95; add(box(2, 2, 92), grey, 0, 5, 0); for (const z of [-44, -31, 31, 44]) for (const s of [-1, 1]) add(box(34, 0.2, 11), gold, s * 20, 5, z); for (const z of [-11, 11]) add(box(0.3, 9, 14), white, -5, 0, z);
       add(cyl(2.1, 2.1, 44), white, 0, 0, 0); add(cyl(1.9, 1.9, 16), white, 12, -4, 0).rotation.y = PI / 2; add(cyl(2.1, 2.1, 12), grey, -20, 0, 0); add(cyl(1.95, 1.95, 7), white, 22, 0, 0); add(new THREE.CylinderGeometry(1, 1.9, 3.6, 28), white, 16, 5, 0); add(new THREE.CylinderGeometry(1.85, 1.85, 3.4, 28), M(0xbfc7cf), 16, 2.6, 0);
     }
-    const k = (kind === 'C' || kind === 'R' || kind === 'D' ? 0.0125 : 0.021) / span; g.children.forEach(m => { m.position.multiplyScalar(1); }); g.scale.setScalar(k); g.visible = false; g.userData.white = white; return g;
+    const k = (kind === 'C' || kind === 'R' || kind === 'D' ? 0.0125 : 0.021) / span; g.children.forEach(m => { m.position.multiplyScalar(1); }); g.scale.setScalar(k); g.renderOrder = 2; g.visible = false; g.userData.white = white; return g;
   }
 
   // ---------------------------------------------------------------- camera poses
   const v = () => new THREE.Vector3(), mtx = new THREE.Matrix4();
   const lookQ = (fwd, up) => { const z = fwd.clone().negate(), x = up.clone().cross(z).normalize(), y = z.clone().cross(x); return new THREE.Quaternion().setFromRotationMatrix(mtx.makeBasis(x, y, z)); };
   function frameAt(lat, lon) { const o = A.site(lat, lon, frameT); return { p: w3(o.p), u: w3(o.u, 1), n: w3(o.n, 1), e: w3(o.e, 1), o }; }
-  function poseGlobe() {
-    const f = frameAt(G.lat, G.lon), h = G.d - 1, t = clamp(smooth(1.3, 0.16, h) * 0.82 + G.tilt * smooth(6, 1.5, h), 0, 1.36), dir = f.u.clone().multiplyScalar(cos(t)).addScaledVector(f.n, -sin(t));
-    return { p: f.u.clone().addScaledVector(dir, h), q: lookQ(dir.clone().negate(), f.n.clone().multiplyScalar(cos(t)).addScaledVector(f.u, sin(t))), fov: 42, near: clamp(h * 0.12, 0.002, 1) };
+  function poseGlobe() { // looks at a point on the ground; leans over on the way down, then straightens up to read the map
+    const f = frameAt(G.lat, G.lon), h = G.d - 1, lean = smooth(1.3, 0.16, h) * mix(0.18, 0.82, smooth(0.008, 0.13, h)), t = clamp(lean + G.tilt * smooth(6, 1.5, h), 0, 1.36), dir = f.u.clone().multiplyScalar(cos(t)).addScaledVector(f.n, -sin(t));
+    return { p: f.p.clone().addScaledVector(dir, h), q: lookQ(dir.clone().negate(), f.n.clone().multiplyScalar(cos(t)).addScaledVector(f.u, sin(t))), fov: 42, near: clamp(h * 0.12, 6e-5, 1) };
   }
   function satFrame(i) { const p = W.pos(i); if (!p) return null; const u = w3(p).normalize(), vel = w3(W.vel(i), 1), f = vel.addScaledVector(u, -vel.dot(u)).normalize(); return { p: w3(p), u, f, w: f.clone().cross(u) }; }
   function poseRide() {
@@ -271,10 +275,13 @@
   const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
   function stepCamera(dt) {
-    if (G.fly) { const f = G.fly; f.k = min(1, f.k + dt * 1e3 / f.ms); const e = ease(f.k), far = abs(f.b[1] - f.a[1]) + abs(f.b[0] - f.a[0]), hop = sin(e * PI) * clamp(far / 90, 0, 1) * 0.9; G.lat = mix(f.a[0], f.b[0], e); G.lon = mix(f.a[1], f.b[1], e); G.d = G.td = mix(f.a[2], f.b[2], e) + hop; if (f.k >= 1) { G.fly = null; G.td = G.d; } }
+    if (G.fly) { const f = G.fly; f.k = min(1, f.k + dt * 1e3 / f.ms); const e = ease(f.k), far = abs(f.b[1] - f.a[1]) + abs(f.b[0] - f.a[0]), hop = sin(e * PI) * clamp(far / 90, 0, 1) * 0.9; G.lat = mix(f.a[0], f.b[0], e); G.lon = mix(f.a[1], f.b[1], e); G.d = G.td = 1 + exp(mix(Math.log(f.a[2] - 1), Math.log(f.b[2] - 1), e)) + hop; if (f.k >= 1) { G.fly = null; G.td = G.d; } }
     else { G.d += (G.td - G.d) * (1 - exp(-dt * 9)); if (!W.drag) { G.lat += G.vlat * dt; G.lon += G.vlon * dt; const k = exp(-dt * 2.6); G.vlat *= k; G.vlon *= k; } if (G.drift && W.mode === 'globe') G.lon += dt * 1.6; G.lat = clamp(G.lat, -84, 84); }
     ride.d += (ride.td - ride.d) * (1 - exp(-dt * 3.2));
     if (!W.drag) { sky.az += sky.vaz * dt; sky.el = clamp(sky.el + sky.vel * dt, -30, 90); const k = exp(-dt * 4); sky.vaz *= k; sky.vel *= k; }
+    const an = G.anchor; if (an && W.mode === 'globe' && !G.fly && !blend) { // keep the spot under the fingers or pointer in place while zooming
+      const g = W.groundAt(an.x, an.y), m = clamp(G.d - 1, 0, 1) * 9; if (g) { G.lat = clamp(G.lat + clamp(an.lat - g.lat, -m, m), -84, 84); G.lon += clamp(((an.lon - g.lon + 540) % 360 + 360) % 360 - 180, -m * 2, m * 2); } if (!an.hold && abs(G.td - G.d) < (G.d - 1) * 0.004) G.anchor = null;
+    }
     let p = pose(W.mode); if (blend) {
       blend.k = min(1, blend.k + dt * 1e3 / blend.ms); const e = ease(blend.k), a = blend.from.p, ra = a.length(), rb = p.p.length(), da = a.clone().normalize(), db = p.p.clone().normalize(), an = da.angleTo(db);
       const dir = an < 1e-4 ? db : da.multiplyScalar(sin((1 - e) * an) / sin(an)).addScaledVector(db, sin(e * an) / sin(an)); p = { p: dir.multiplyScalar(Math.exp(mix(Math.log(ra - 0.999), Math.log(rb - 0.999), e)) + 0.999), q: blend.from.q.clone().slerp(p.q, smooth(0.1, 1, blend.k)), fov: mix(blend.from.fov, p.fov, e), near: min(p.near, blend.from.near) }; if (blend.k >= 1) blend = null;
@@ -292,18 +299,18 @@
   // ---------------------------------------------------------------- frame
   let slow = 0, fast = 0;
   W.frame = function (t, dt, real) {
-    frameT = W.t = t; const s = A.sun(t); W.sunV = s; sunU.value.copy(w3(s, 1)); spin.rotation.y = A.gmst(t);
-    stepCamera(dt); const skyish = W.mode === 'sky' && W.blending() > 0.82, inSky = W.inSky = skyish;
+    frameT = W.t = t; const s = A.sun(t); W.sunV = s; sunU.value.copy(w3(s, 1)); spin.rotation.y = A.gmst(t); spin.updateMatrixWorld();
+    stepCamera(dt); const H = G.d - 1, lift = clamp(H * 0.012, 1e-6, 0.002); W.lift = 1 + lift; lampU.value = W.mode === 'globe' && T.map && T.map.on() ? 1 - smooth(0.05, 0.2, H) : 0; const skyish = W.mode === 'sky' && W.blending() > 0.82, inSky = W.inSky = skyish;
     if (pts) { const u = pts.material.uniforms; u.dt.value = clamp((t - tick.t) / 1e3, -240, 240); u.px.value = dpr; u.skyMode.value = inSky ? 1 : 0; u.eyes.value = W.eyes ? 1 : 0; u.rise.value = calm ? 1 : ease(clamp((real - W.riseAt) / 2600, 0, 1)); if (W.here) { u.obs.value.copy(W.here.p); u.up.value.copy(W.here.u); u.dark.value = A.dot(s, W.here.o.u) < sin(-6 * D) ? 1 : 0; } pts.visible = !!tick.buf; }
     earth.visible = !inSky; atmo.visible = !inSky; spin.visible = !inSky; dome.visible = inSky && !W.video; dome.position.copy(cam.position);
     if (W.here) { const u = dome.material.uniforms; u.up.value.copy(W.here.u); u.n.value.copy(W.here.n); u.e.value.copy(W.here.e); }
-    earth.material.uniforms.cloudOn.value = T.opt.clouds ? 1 : 0; if (borders) borders.visible = T.opt.borders;
+    earth.material.uniforms.cloudOn.value = T.opt.clouds ? 1 : 0; if (borders) { borders.visible = T.opt.borders && (W.mode !== 'globe' || H > 0.05); borders.material.opacity = 0.2 * smooth(0.05, 0.12, W.mode === 'globe' ? H : 1); }
     if (stars) { const u = stars.material.uniforms; stars.position.copy(cam.position); consts.position.copy(cam.position); u.px.value = dpr * (inSky ? 1.15 : 0.85); u.clip.value = inSky ? 1 : 0; let o = 1; if (inSky) { u.up.value.copy(W.here.u); const sa = A.dot(s, W.here.o.u); o = W.video ? 0.35 : mix(1, 0.12, smooth(-0.14, 0.02, sa)); } u.o.value = o; consts.visible = inSky && T.opt.constellations; }
     const m = A.moon(t), md = w3(A.norm(m), 85), sd = w3(s, 85); sunSprite.position.copy(cam.position).add(sd); if (W.here && inSky) { const q = [m[0] - W.here.o.p[0], m[1] - W.here.o.p[1], m[2] - W.here.o.p[2]]; md.copy(w3(A.norm(q), 85)); } moonSprite.position.copy(cam.position).add(md);
     sunSprite.scale.setScalar(inSky ? 22 : 26); sunSprite.visible = !inSky || A.dot(s, W.here.o.u) > -0.02; moonSprite.visible = !inSky || md.dot(W.here.u) > 0; W.moonDir = md.clone().normalize();
     light.position.copy(cam.position).addScaledVector(sunU.value, 5); light.target.position.copy(cam.position);
-    const px = (G.d - 1) * 1.0; you.visible = !!T.obs; if (T.obs) { plant(you, T.obs.lat, T.obs.lon); you.scale.setScalar(clamp(px * 0.55, 0.12, 2.6)); }
-    if (pads) for (const p of pads) { p.obj.scale.set(clamp(px * 0.6, 0.15, 2.4), clamp(px * 0.6, 0.15, 2.4), 1); if (p.pulse) { const k = calm ? 0.6 : (real / 1800) % 1; p.pulse.scale.setScalar(0.004 + k * 0.03); p.pulse.material.opacity = (1 - k) * 0.9; } }
+    const px = W.mode === 'globe' ? H : max(H, 0.2); you.visible = !!T.obs; if (T.obs) { plant(you, T.obs.lat, T.obs.lon, W.lift); you.scale.setScalar(clamp(px * 0.55, 0.0003, 2.6)); }
+    if (pads) for (const p of pads) { p.obj.scale.set(clamp(px * 0.6, 0.0003, 2.4), clamp(px * 0.6, 0.0003, 2.4), 1); p.obj.position.copy(p.at).multiplyScalar(W.lift); if (p.pulse) { const k = calm ? 0.6 : (real / 1800) % 1; p.pulse.scale.setScalar(0.004 + k * 0.03); p.pulse.material.opacity = (1 - k) * 0.9; } }
     if (W.sel >= 0) {
       const f = satFrame(W.sel); if (f) {
         const p = W.pos(W.sel); if (!inSky && (real - (W.footAt || 0) > 180)) { W.footAt = real; updateFoot(p); }
@@ -312,6 +319,7 @@
       }
     }
     if (!inSky && T.tiles) T.tiles.update(cam, sunU.value, spin.rotation.y, VW, VH, real);
+    if (T.web) T.map.update(cam, spin.rotation.y, VH, real);
     R.render(S, cam);
     if (dt > 0.034) slow++; else if (dt < 0.022) fast++; if (slow + fast > 150) { if (slow > fast * 1.5 && dpr > 1.25) W.quality(dpr > 1.6 ? 1.5 : 1.25); slow = fast = 0; }
   };
@@ -329,8 +337,10 @@
     } return best;
   };
   W.groundAt = function (x, y) { // lat/lon under a screen point
-    const n = new THREE.Vector3(x / VW * 2 - 1, 1 - y / VH * 2, 0.5).unproject(cam).sub(cam.position).normalize(), b = cam.position.dot(n), c = cam.position.lengthSq() - 1, k = b * b - c; if (k < 0) return null;
-    const p = cam.position.clone().addScaledVector(n, -b - Math.sqrt(k)); return A.ground([p.x * RE, -p.z * RE, p.y * RE], frameT);
+    const o = cam.position.clone(), n = new THREE.Vector3(x / VW * 2 - 1, 1 - y / VH * 2, 0.5).unproject(cam).sub(o).normalize(); o.y /= FLAT; n.y /= FLAT; const l = n.length(); n.divideScalar(l);
+    const b = o.dot(n), k = b * b - o.lengthSq() + 1; if (k < 0 || b > 0) return null; const p = o.addScaledVector(n, -b - Math.sqrt(k)), lon = (Math.atan2(-p.z, p.x) - spin.rotation.y) / D;
+    return { lat: atan(p.y / hypot(p.x, p.z) / FLAT) / D, lon: ((lon + 540) % 360 + 360) % 360 - 180 };
   };
+  W.height = () => W.mode === 'globe' && !blend ? G.d - 1 : max(cam.position.length() - 1, 1e-4);
   W.toWorld = w3; W.ecefWorld = (lat, lon, r) => ecef(lat, lon, r).applyAxisAngle(new THREE.Vector3(0, 1, 0), spin.rotation.y); W.util = { clamp, mix, smooth, lookQ, frameAt };
 })();

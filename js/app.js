@@ -2,9 +2,10 @@
 (function () {
   'use strict';
   const T = window.T, W = T.world, K = T.sky, U = T.ui, A = Astro, { D, RE } = A, $ = id => document.getElementById(id);
+  T.web = !window.claude && !/claude/.test(location.hostname); // on its own website the page may ask for your location and load outside maps; on claude.ai it may not
   T.save = (k, v) => { try { localStorage.setItem('orbit.' + k, JSON.stringify(v)); } catch { } };
   T.load = (k, d = null) => { try { const v = localStorage.getItem('orbit.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } };
-  T.opt = Object.assign({ mode: 'type', hide: {}, pads: true, borders: true, clouds: true, constellations: true, units: 'km' }, T.load('opt', {})); T.opt.hide = T.opt.hide || {};
+  T.opt = Object.assign({ mode: 'type', hide: {}, pads: true, borders: true, names: true, clouds: true, constellations: true, units: 'km' }, T.load('opt', {})); T.opt.hide = T.opt.hide || {};
   T.view = 'globe'; T.target = null; T.passList = []; T.special = []; T.meta = { docked: [], built: 0 }; T.obs = null; let picking = false;
 
   // ---------------------------------------------------------------- clock
@@ -60,11 +61,11 @@
   T.lowStarlinks = n => { const s = S(), a = []; for (let i = 0; i < s.n; i++) if (s.kind[i] === 'S' && s.mm[i] > 15.6 && s.inc[i] + 4 > Math.abs(T.obs.lat)) a.push(i); const k = Math.max(1, a.length / n); return Array.from({ length: Math.min(n, a.length) }, (_, j) => a[j * k | 0]); };
   T.lowStages = () => { const s = S(), o = []; for (let i = 0; i < s.n; i++) if (s.kind[i] === 'R') { const a = Math.cbrt(A.MU / Math.pow(s.mm[i] * 2 * Math.PI / 86400, 2)); if (a * (1 - s.ecc[i]) - RE < 1200) o.push(i); } return o; };
 
-  T.loadFile = async function (text) { // a newer CelesTrak CSV for the Starlinks, keeping everything else
-    const R = text.trim().split(/\r?\n/).map(l => l.split(',')), h = R.shift() || [], c = n => h.indexOf(n); if (c('NORAD_CAT_ID') < 0 || c('MEAN_MOTION') < 0 || R.length < 100) return T.toast('That isn’t CelesTrak’s Starlink CSV file.');
+  T.loadFile = async function (text, quiet) { // a newer CelesTrak CSV for the Starlinks, keeping everything else
+    const R = text.trim().split(/\r?\n/).map(l => l.split(',')), h = R.shift() || [], c = n => h.indexOf(n); if (c('NORAD_CAT_ID') < 0 || c('MEAN_MOTION') < 0 || R.length < 100) return quiet ? 0 : T.toast('That isn’t CelesTrak’s Starlink CSV file.');
     const s = S(), gen = {}; s.intl.forEach((d, i) => { if (s.gen[i]) gen[d] = s.gen[i]; }); const rest = T.csv.split('\n').filter((l, k) => k === 0 || (l && l.split(',')[1] !== 'S')), rows = [];
     for (const f of R) { const n = (f[c('OBJECT_NAME')] || '').match(/^STARLINK-(\d+)/), d = f[c('OBJECT_ID')]; if (!n) continue; rows.push([f[c('NORAD_CAT_ID')], 'S', n[1], d, f[c('EPOCH')].slice(0, 23), f[c('MEAN_MOTION')], f[c('ECCENTRICITY')], f[c('INCLINATION')], f[c('RA_OF_ASC_NODE')], f[c('ARG_OF_PERICENTER')], f[c('MEAN_ANOMALY')], f[c('BSTAR')], gen[d] || (/DTC/.test(f[c('OBJECT_NAME')]) ? 'v2d' : 'v2o')].join(',')); }
-    if (rows.length < 100) return T.toast('No Starlinks found in that file.'); await install([rest[0], ...rows, ...rest.slice(1)].join('\n')); T.toast(`Loaded ${rows.length.toLocaleString('en-US')} newer orbits`); U.about();
+    if (rows.length < 100) return quiet ? 0 : T.toast('No Starlinks found in that file.'); const was = W.sel >= 0 ? S().id[W.sel] : null; if (quiet) while (T.passBusy || W.mode === 'ride') await new Promise(r => setTimeout(r, 800)); await install([rest[0], ...rows, ...rest.slice(1)].join('\n')); T.fresh = Date.now(); if (!quiet) { T.toast(`Loaded ${rows.length.toLocaleString('en-US')} newer orbits`); U.about(); } else if (was) { const i = S().id.indexOf(was); if (i >= 0) W.select(i); }
   };
   async function install(csv) { W.select(-1); T.target = null; W.batch = null; W.n = 0; parse(csv); await engine(csv); busy = false; spare = null; W.setSats(T.sats.n); restyle(); C.set(C.now()); count(); }
   function count() { const k = S().kind, n = x => k.filter(v => v === x).length; $('count').textContent = `${n('S').toLocaleString('en-US')} Starlinks, ${n('R')} rocket stages, ${n('C') === 1 ? 'a Crew Dragon' : `${n('C')} Dragons`}`; }
@@ -76,6 +77,15 @@
   function setPlace(o, quiet) { T.obs = o; if (!o.guess) T.save('place', o); if (!quiet) { T.toast(`Your place: ${o.name}`); } }
   function guess() { let z = 'America/Los_Angeles'; try { z = Intl.DateTimeFormat().resolvedOptions().timeZone || z; } catch { } const n = z.split('/').pop().replace(/_/g, ' '), c = T.cities.find(c => c.tz === z && c.name === n) || T.cities.find(c => c.tz === z) || T.cities.find(c => c.name === 'Los Angeles'); return { lat: c.lat, lon: c.lon, name: c.name, tz: c.tz, guess: true }; }
   function placeAt(lat, lon) { let b = null, bd = 1e9; for (const c of T.cities) { const d = A.arc(lat, lon, c.lat, c.lon).km; if (d < bd) { bd = d; b = c; } } return { lat, lon, name: bd < 60 ? b.name : `${Math.abs(lat).toFixed(1)}° ${lat < 0 ? 'S' : 'N'}, ${Math.abs(lon).toFixed(1)}° ${lon < 0 ? 'W' : 'E'}`, tz: b.tz }; }
+  // Ask the browser where we are. Quiet: no message if it fails, for the automatic request on opening.
+  T.canLocate = () => T.web && !!navigator.geolocation && window.isSecureContext;
+  function locate(quiet) {
+    if (!T.canLocate()) return Promise.resolve(false); T.locating = true; if (U.is('place')) U.locating();
+    return new Promise(done => navigator.geolocation.getCurrentPosition(g => {
+      T.locating = false; const near = placeAt(g.coords.latitude, g.coords.longitude), first = !T.obs || T.obs.guess; setPlace({ ...near, lat: +near.lat.toFixed(4), lon: +near.lon.toFixed(4), own: true }, quiet && !first);
+      if (U.is('place')) placed(); else { T.passList = []; if (U.is('passes')) U.passes(); U.sky(); if (first && T.view === 'globe' && W.sel < 0 && !W.cam.anchor && W.cam.td > 2) home(); } done(true);
+    }, e => { T.locating = false; if (U.is('place')) U.locating(e.code === 1 ? 'Your browser is blocking location for this site. Allow it in the browser’s site settings, or choose a place below.' : 'Your device couldn’t work out where it is. Try again, or choose a place below.'); else if (!quiet) T.toast('Couldn’t get your location'); done(false); }, { timeout: 15e3, maximumAge: 6e5 }));
+  }
   function placed() { T.passList = []; if (T.back === 'sky') go('sky'); else if (T.back === 'passes') { U.passes(); home(); } else { U.close(); home(); } T.back = null; U.sky(); }
   const home = () => W.flyTo(T.obs.lat, T.obs.lon, W.home() * 0.72);
 
@@ -88,7 +98,7 @@
   function go(v, o = {}) {
     if (v !== 'sky' && T.view === 'sky') leaveSky(); if (v !== 'globe' && W.mode === 'ride') ride(false); if (history.replaceState && !o.quiet) try { history.replaceState(null, '', '#' + v); } catch { }
     if (v === 'sky') { deselect(); U.close(); T.view = 'sky'; document.body.dataset.view = 'sky'; W.offset(0, 0); W.batch = o.keep ? W.batch : null; restyle(); if (T.target == null) { W.sky.az = o.az ?? (T.obs.lat >= 0 ? 180 : 0); W.sky.el = 26; } W.setMode('sky', 2600); U.tabs(); U.sky(); return; }
-    if (v === 'globe') { U.close(); if (o.tab) { ride(false); deselect(); W.batch = null; restyle(); } } else if (v === 'passes') U.passes(); else if (v === 'launches') U.launches(); U.sky();
+    if (v === 'globe') { T.view = 'globe'; U.close(); U.tabs(); if (o.tab) { ride(false); deselect(); W.batch = null; restyle(); } } else if (v === 'passes') U.passes(); else if (v === 'launches') U.launches(); U.sky();
   }
   function aimAt(t) { const o = A.site(T.obs.lat, T.obs.lon, C.now()), L = t === 'roadster' ? A.aim(o, A.roadster(C.now()).dir) : W.pos(t) && A.look(o, W.pos(t)); return L; }
   async function find(t) {
@@ -102,9 +112,9 @@
     live: () => C.reset(), rate: r => C.set(C.now(), +r), ride: () => ride(true), unride: () => ride(false), sat: i => { W.batch = W.batch && S().batch[+i] === W.batch ? W.batch : null; select(+i); }, find, roadster: () => { deselect(); U.roadster(); }, random: () => select(Math.random() * S().n | 0),
     oldest: () => { let b = -1; for (let i = 0; i < S().n; i++) if (S().kind[i] === 'S' && (b < 0 || S().intl[i] < S().intl[b])) b = i; select(b); },
     batch: d => { deselect(); if (T.view === 'sky') leaveSky(); W.batch = d; T.view = 'globe'; restyle(); U.batchCard(d); const p = W.pos((T.byBatch[d] || [0])[0]); if (p) { const g = A.ground(p, C.now()); W.flyTo(g.lat, g.lon, Math.max(W.home() * 0.62, 2.6)); } }, unbatch: () => { W.batch = null; restyle(); U.close(); },
-    pad: id => { const l = T.launches.find(l => l.id === id); if (!l) return; T.view = 'globe'; deselect(); U.pad(l); W.flyTo(l.la, l.lo, 1.55); }, launch: id => U.launchCard(id), more: () => U.more(), moreup: () => U.more('up'),
+    pad: id => { const l = T.launches.find(l => l.id === id); if (!l) return; T.view = 'globe'; deselect(); U.pad(l); W.flyTo(l.la, l.lo, W.closest < 1.1 ? 1.0022 : 1.55, W.closest < 1.1 ? 3200 : 1400); }, launch: id => U.launchCard(id), more: () => U.more(), moreup: () => U.more('up'),
     mode: m => { T.opt.mode = m; T.save('opt', T.opt); restyle(); U.layers(); }, hide: k => { T.opt.hide[k] = !T.opt.hide[k]; T.save('opt', T.opt); restyle(); U.layers(); }, opt: k => { T.opt[k] = !T.opt[k]; T.save('opt', T.opt); pads(); U.layers(); }, units: () => { T.opt.units = T.opt.units === 'mi' ? 'km' : 'mi'; T.save('opt', T.opt); U.layers(); },
-    city: k => { const c = T.cities[+k]; setPlace({ lat: c.lat, lon: c.lon, name: c.name, tz: c.tz }); placed(); }, ll: (a, b) => { setPlace(placeAt(+a, +b)); placed(); }, tapmap: () => { picking = true; T.toast('Tap your place on the globe'); if (T.back === 'sky') { leaveSky(); } T.view = 'globe'; U.close(); W.flyTo(T.obs.lat, T.obs.lon, 2.2); }, file: () => $('file').click(),
+    city: k => { const c = T.cities[+k]; setPlace({ lat: c.lat, lon: c.lon, name: c.name, tz: c.tz }); placed(); }, ll: (a, b) => { setPlace(placeAt(+a, +b)); placed(); }, locate: () => locate(), tapmap: () => { picking = true; T.toast('Tap your place on the globe'); if (T.back === 'sky') { leaveSky(); } T.view = 'globe'; U.close(); W.flyTo(T.obs.lat, T.obs.lon, 2.2); }, file: () => $('file').click(),
     pass: (i, rise) => { i = +i; const p = T.passList.find(p => p.i === i && Math.round(p.rise) === +rise); C.set((p && p.seen > 30e3 ? p.visFrom : +rise) + 15e3, 1); const m = T.trains().find(t => t.i === i); setTimeout(() => { W.batch = m ? m.d : null; T.target = i; const L = aimAt(i); go('sky', { keep: true }); W.sky.az = L ? L.az + 6 : p ? p.riseAz : 180; W.sky.el = L ? Math.max(20, L.el + 4) : 25; T.toast('Previewing this pass. Tap the clock to come back to now.'); U.sky(); }, 380); },
     sensors: () => K.enable(), skip: () => { K.skip = true; U.sky(); }, eyes: () => { W.eyes = !W.eyes; U.sky(); }, camera: async () => { if (K.camera) K.cameraOff(); else await K.cameraOn(); U.sky(); }, untarget: () => { T.target = null; W.batch = null; restyle(); U.sky(); }, aligning: () => { K.aligning = true; T.toast('Centre the real Moon, Sun or planet in the ring, then tap its name. Or drag sideways to nudge.'); U.sky(); }, align: n => { K.alignTo(n); K.aligning = false; U.sky(); }
   };
@@ -114,7 +124,7 @@
   // ---------------------------------------------------------------- touch, mouse, keys
   const gl = $('gl'), P = new Map(); let start = null, pinch = null, moved = 0, lastTap = 0, vel = [0, 0, 0];
   const perPx = () => { const h = W.cam.d - 1; return Math.min(0.32, h * 2 * Math.tan(W.fov / 2 * D) / W.size[1] / D); };
-  gl.addEventListener('pointerdown', e => { gl.setPointerCapture(e.pointerId); P.set(e.pointerId, [e.clientX, e.clientY]); W.cam.drift = false; W.cam.fly = null; W.drag = true; if (P.size === 1) { start = [e.clientX, e.clientY, performance.now()]; moved = 0; W.cam.vlat = W.cam.vlon = 0; W.sky.vaz = W.sky.vel = 0; vel = [0, 0, 0]; } else { moved = 99; pinch = null; } });
+  gl.addEventListener('pointerdown', e => { gl.setPointerCapture(e.pointerId); P.set(e.pointerId, [e.clientX, e.clientY]); W.cam.drift = false; W.cam.fly = W.cam.anchor = null; W.drag = true; if (P.size === 1) { start = [e.clientX, e.clientY, performance.now()]; moved = 0; W.cam.vlat = W.cam.vlon = 0; W.sky.vaz = W.sky.vel = 0; vel = [0, 0, 0]; } else { moved = 99; pinch = null; } });
   gl.addEventListener('pointermove', e => {
     const p = P.get(e.pointerId); if (!p) return; const dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY; if (start) moved = Math.max(moved, Math.hypot(e.clientX - start[0], e.clientY - start[1])); const now = performance.now();
     if (P.size === 1) {
@@ -123,16 +133,17 @@
       else if (W.mode === 'ride') { W.ride.yaw -= dx * 0.006; W.ride.pitch = Math.max(-0.5, Math.min(1.45, W.ride.pitch + dy * 0.005)); }
       else { const k = perPx(), a = -dx * k / Math.max(0.3, Math.cos(G.lat * D)), b = dy * k; G.lon += a; G.lat = Math.max(-84, Math.min(84, G.lat + b)); G.vlon = G.vlon * 0.4 + a / dt * 0.6; G.vlat = G.vlat * 0.4 + b / dt * 0.6; }
     } else if (P.size === 2) {
-      const [a, b] = [...P.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), y = (a[1] + b[1]) / 2; if (pinch) { zoom(pinch[0] / d); if (W.mode === 'globe') W.cam.tilt = Math.max(0, Math.min(1.1, W.cam.tilt - (y - pinch[1]) * 0.004)); } pinch = [d, y];
+      const [a, b] = [...P.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), y = (a[1] + b[1]) / 2; if (W.mode === 'globe') { const x = (a[0] + b[0]) / 2; if (!W.cam.anchor) hold(x, y, true); else W.cam.anchor.x = x; } if (pinch) { zoom(pinch[0] / d); if (W.mode === 'globe') W.cam.tilt = Math.max(0, Math.min(1.1, W.cam.tilt - (y - pinch[1]) * 0.004)); } pinch = [d, y];
     }
   });
   function up(e) {
-    if (!P.delete(e.pointerId)) return; if (P.size) { pinch = null; return; } W.drag = false; if (performance.now() - vel[2] > 110) { W.cam.vlat = W.cam.vlon = 0; W.sky.vaz = W.sky.vel = 0; }
-    if (e.type === 'pointerup' && moved < 8 && start && T.sats) { const now = performance.now(); if (now - start[2] < 600) { if (now - lastTap < 320 && W.mode === 'globe') { W.cam.td = Math.max(W.closest, 1 + (W.cam.td - 1) * 0.5); lastTap = 0; } else { lastTap = now; tap(e.clientX, e.clientY, e.pointerType === 'touch' ? 26 : 15); } } } start = null;
+    if (!P.delete(e.pointerId)) return; if (W.cam.anchor) W.cam.anchor.hold = false; if (P.size) { pinch = null; return; } W.drag = false; if (performance.now() - vel[2] > 110) { W.cam.vlat = W.cam.vlon = 0; W.sky.vaz = W.sky.vel = 0; }
+    if (e.type === 'pointerup' && moved < 8 && start && T.sats) { const now = performance.now(); if (now - start[2] < 600) { if (now - lastTap < 320 && W.mode === 'globe') { hold(e.clientX, e.clientY); W.cam.td = Math.max(W.closest, 1 + (W.cam.td - 1) * (W.closest < 1.1 ? 0.35 : 0.5)); lastTap = 0; } else { lastTap = now; tap(e.clientX, e.clientY, e.pointerType === 'touch' ? 26 : 15); } } } start = null;
   }
   gl.addEventListener('pointerup', up); gl.addEventListener('pointercancel', up);
+  function hold(x, y, held) { const g = W.mode === 'globe' && W.cam.d < 3.2 && W.groundAt(x, y); W.cam.anchor = g ? { x, y, lat: g.lat, lon: g.lon, hold: !!held } : null; } // zoom towards this spot
   function zoom(f) { if (W.mode === 'sky') { if (K.camera) K.zoom = Math.max(1, Math.min(6, K.zoom / f)); else W.sky.fov = Math.max(16, Math.min(88, W.sky.fov * f)); } else if (W.mode === 'ride') W.ride.td = Math.max(0.03, Math.min(1.2, W.ride.td * f)); else W.cam.td = Math.max(W.closest, Math.min(30, 1 + (W.cam.td - 1) * f)); }
-  gl.addEventListener('wheel', e => { e.preventDefault(); W.cam.drift = false; zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.0042)); }, { passive: false });
+  gl.addEventListener('wheel', e => { e.preventDefault(); W.cam.drift = false; W.cam.vlat = W.cam.vlon = 0; const an = W.cam.anchor; if (!an || Math.hypot(an.x - e.clientX, an.y - e.clientY) > 3) hold(e.clientX, e.clientY); zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.0042)); }, { passive: false });
   function tap(x, y, r) {
     if (picking) { const g = W.groundAt(x, y); if (g) { picking = false; setPlace(placeAt(+g.lat.toFixed(2), +g.lon.toFixed(2))); placed(); } return; }
     for (const p of T.opt.pads && W.mode === 'globe' ? W.pads || [] : []) { const w = W.ecefWorld(p.lat, p.lon, 1.003), s = W.project(w); if (s.on && !W.hidden(w) && Math.hypot(s.x - x, s.y - y) < r * 0.8) return ACT.pad(p.id); }
@@ -152,7 +163,7 @@
   let prev = performance.now(), slowT = 0, secT = 0;
   function loop(now) {
     const dt = Math.min(0.1, (now - prev) / 1e3); prev = now; pump(); K.step(dt); W.frame(C.now(), dt, now); K.draw($('hud'), now);
-    if (now - slowT > 230) { slowT = now; U.live(); U.lockLive(); } if (now - secT > 490) { secT = now; U.dock(); }
+    if (now - slowT > 230) { slowT = now; U.live(); U.lockLive(); if (T.web) $('credit').hidden = T.view === 'sky' || T.map.fade() < 0.25; } if (now - secT > 490) { secT = now; U.dock(); }
     requestAnimationFrame(loop);
   }
 
@@ -171,6 +182,13 @@
     if (st && cl) { T.stars = st; T.conNames = cn; W.setStars(st, cl); } if (bo) W.setBorders(bo); if (dg) K.setGrid(dg);
     if (W.maxTex >= 4096) { await W.texture('day', 'img/earth-day-4k.jpg').catch(() => { }); await W.texture('aux', 'img/earth-aux-4k.jpg').catch(() => { }); }
     json('data/tiles.json').then(W.initTiles).catch(() => { }); // without it, the whole-Earth map still shows
+    if (T.web) { if (T.obs.guess || T.obs.own) setTimeout(() => locate(true), 900); fresher().catch(() => { }); }
+  }
+  async function fresher() { // website only: CelesTrak's current Starlink orbits, at most one download every six hours
+    const url = 'https://celestrak.org/NORAD/elements/supplemental/sup-gp.php?FILE=starlink&FORMAT=csv', age = Date.now() - Date.parse(T.meta.built); if (age < 216e5) return;
+    const box = await caches.open('orbits'), kept = await box.match(url), at = kept ? +kept.headers.get('x-at') : 0; let csv = null;
+    if (Date.now() - at < 216e5) csv = await kept.text(); else { const r = await fetch(url).catch(() => null); if (r && r.ok) { csv = await r.text(); await box.put(url, new Response(csv, { headers: { 'x-at': String(Date.now()) } })); } else if (at > Date.parse(T.meta.built)) csv = await kept.text(); }
+    if (csv) await T.loadFile(csv, true);
   }
   const fail = e => { console.error(e); const t = $('b-text'); if (t) t.textContent = 'The orbit data didn’t load. Check your connection and reload the page.'; };
   const hot = window.claude && claude.hot; if (hot && hot.snapshot) hot.snapshot(() => ({ view: T.view, sel: W.sel >= 0 ? T.sats.id[W.sel] : null }));

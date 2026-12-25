@@ -7,18 +7,18 @@
   const fru = new THREE.Frustum(), mat = new THREE.Matrix4(), ball = new THREE.Sphere(), eye = new THREE.Vector3(), light = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
 
   function patch(m, x, y) { // same layout as THREE.SphereGeometry, for one tile
-    const g = new THREE.SphereGeometry(LIFT, 16, 16, x / m.nx * 2 * PI, 2 * PI / m.nx, y / m.ny * PI, PI / m.ny), uv = g.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, (x + uv.getX(i)) / m.nx, 1 - (y + 1 - uv.getY(i)) / m.ny); return g;
+    const g = new THREE.SphereGeometry(1, 16, 16, x / m.nx * 2 * PI, 2 * PI / m.nx, y / m.ny * PI, PI / m.ny), uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (x + uv.getX(i)) / m.nx, 1 - (y + 1 - uv.getY(i)) / m.ny); return T.world.squashAll(g, LIFT);
   }
   function init(o) {
-    M = o.manifest; gl = o.renderer; group = new THREE.Group(); group.scale.y = 1 - 1 / 298.257; o.parent.add(group); const lit = new Set(M.lit), b = o.base, q = n => (M.border / (n + 2 * M.border));
+    M = o.manifest; gl = o.renderer; group = new THREE.Group(); o.parent.add(group); const lit = new Set(M.lit), b = o.base, q = n => (M.border / (n + 2 * M.border));
     const span = acos(cos(PI / M.nx) * cos(PI / M.ny / 2));
     for (let y = 0; y < M.ny; y++) for (let x = 0; x < M.nx; x++) {
       const th = (y + 0.5) / M.ny * PI, ph = (x + 0.5) / M.nx * 2 * PI;
       tiles.push({ x, y, c: new THREE.Vector3(-cos(ph) * sin(th), cos(th), sin(ph) * sin(th)), span, city: lit.has(x + y * M.nx), mesh: null, day: null, night: null, seen: 0, z: 9,
         make() {
-          const u = { day: b.day, aux: b.aux, sun: b.sun, cloudOn: b.cloudOn, tDay: { value: null }, tNight: { value: null }, on: { value: new THREE.Vector2() }, box: { value: new THREE.Vector4(x / M.nx, 1 - (y + 1) / M.ny, 1 / M.nx, 1 / M.ny) }, edge: { value: new THREE.Vector2(q(M.day), q(M.night)) } };
-          this.mesh = new THREE.Mesh(patch(M, x, y), new THREE.ShaderMaterial({ defines: { TILE: 1 }, uniforms: u, vertexShader: o.vertexShader, fragmentShader: o.fragmentShader })); this.mesh.visible = false; group.add(this.mesh);
+          const u = { day: b.day, aux: b.aux, sun: b.sun, cloudOn: b.cloudOn, lamp: b.lamp, tDay: { value: null }, tNight: { value: null }, on: { value: new THREE.Vector2() }, box: { value: new THREE.Vector4(x / M.nx, 1 - (y + 1) / M.ny, 1 / M.nx, 1 / M.ny) }, edge: { value: new THREE.Vector2(q(M.day), q(M.night)) } };
+          this.mesh = new THREE.Mesh(patch(M, x, y), new THREE.ShaderMaterial({ defines: { TILE: 1 }, uniforms: u, vertexShader: o.vertexShader, fragmentShader: o.fragmentShader, depthWrite: false })); this.mesh.renderOrder = 1; this.mesh.visible = false; group.add(this.mesh);
         } });
     }
   }
